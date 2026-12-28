@@ -61,6 +61,7 @@ type filterAddJSON struct {
 	Name      string `json:"name"`
 	URL       string `json:"url"`
 	Whitelist bool   `json:"whitelist"`
+	Parental  bool   `json:"parental"`
 }
 
 func (d *DNSFilter) handleFilteringAddURL(w http.ResponseWriter, r *http.Request) {
@@ -79,6 +80,12 @@ func (d *DNSFilter) handleFilteringAddURL(w http.ResponseWriter, r *http.Request
 			"Failed to parse request body json: %s",
 			err,
 		)
+
+		return
+	}
+
+	if fj.Whitelist && fj.Parental {
+		aghhttp.ErrorAndLog(ctx, l, r, w, http.StatusBadRequest, "allowlist cannot be parental-only")
 
 		return
 	}
@@ -113,7 +120,10 @@ func (d *DNSFilter) handleFilteringAddURL(w http.ResponseWriter, r *http.Request
 		URL:     fj.URL,
 		Name:    fj.Name,
 		white:   fj.Whitelist,
-		ID:      d.idGen.next(),
+		Filter: Filter{
+			ID:       d.idGen.next(),
+			Parental: fj.Parental,
+		},
 	}
 
 	// Download the filter contents
@@ -274,9 +284,10 @@ func (d *DNSFilter) handleFilteringRemoveURL(w http.ResponseWriter, r *http.Requ
 }
 
 type filterURLReqData struct {
-	Name    string `json:"name"`
-	URL     string `json:"url"`
-	Enabled bool   `json:"enabled"`
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	Enabled  bool   `json:"enabled"`
+	Parental *bool  `json:"parental"`
 }
 
 type filterURLReq struct {
@@ -324,7 +335,7 @@ func (d *DNSFilter) handleFilteringSetURL(w http.ResponseWriter, r *http.Request
 		URL:     fj.Data.URL,
 	}
 
-	restart, err := d.filterSetProperties(fj.URL, filt, fj.Whitelist)
+	restart, err := d.filterSetProperties(fj.URL, filt, fj.Whitelist, fj.Data.Parental)
 	if err != nil {
 		aghhttp.ErrorAndLog(ctx, l, r, w, http.StatusBadRequest, "%s", err)
 
@@ -405,6 +416,7 @@ type filterJSON struct {
 
 	RulesCount uint64 `json:"rules_count"`
 	Enabled    bool   `json:"enabled"`
+	Parental   bool   `json:"parental,omitempty"`
 }
 
 type filteringConfig struct {
@@ -419,7 +431,8 @@ func filterToJSON(f FilterYAML) filterJSON {
 	fj := filterJSON{
 		// #nosec G115 -- The overflow is required for backwards compatibility.
 		ID:      rulelist.APIID(f.ID),
-		Enabled: f.Enabled,
+		Enabled:  f.Enabled,
+		Parental: f.Parental,
 		URL:     f.URL,
 		Name:    f.Name,
 		// #nosec G115 -- The number of rules must not be negative.

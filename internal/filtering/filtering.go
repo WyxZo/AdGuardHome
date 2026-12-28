@@ -275,6 +275,10 @@ type DNSFilter struct {
 	rulesStorageAllow    *filterlist.RuleStorage
 	filteringEngineAllow *urlfilter.DNSEngine
 
+	// Parental-only rules are isolated from the ordinary blocklist engine.
+	rulesStorageParental    *filterlist.RuleStorage
+	filteringEngineParental *urlfilter.DNSEngine
+
 	// storageMu protects storage and storageWorker.
 	storageMu *sync.Mutex
 
@@ -335,6 +339,9 @@ type Filter struct {
 
 	// ID is automatically assigned when filter is added.
 	ID rules.ListID `yaml:"id"`
+
+	// Parental makes this list active only for clients with parental control.
+	Parental bool `yaml:"parental,omitempty"`
 }
 
 // SetEnabled sets the status of the *DNSFilter.
@@ -536,6 +543,12 @@ func (d *DNSFilter) reset(ctx context.Context) {
 	if d.rulesStorageAllow != nil {
 		if err := d.rulesStorageAllow.Close(); err != nil {
 			d.logger.ErrorContext(ctx, "closing allow rules storage", slogutil.KeyError, err)
+		}
+	}
+
+	if d.rulesStorageParental != nil {
+		if err := d.rulesStorageParental.Close(); err != nil {
+			d.logger.ErrorContext(ctx, "closing parental rules storage", slogutil.KeyError, err)
 		}
 	}
 }
@@ -868,14 +881,34 @@ func ruleListFromFilter(f Filter) (rl filterlist.Interface, skip bool, err error
 
 // Initialize urlfilter objects.
 func (d *DNSFilter) initFiltering(ctx context.Context, allowFilters, blockFilters []Filter) (err error) {
-	rulesStorage, err := newRuleStorage(blockFilters)
+	var ordinaryFilters, parentalFilters []Filter
+	for _, f := range blockFilters {
+		if f.Parental {
+			parentalFilters = append(parentalFilters, f)
+		} else {
+			ordinaryFilters = append(ordinaryFilters, f)
+		}
+	}
+
+	rulesStorage, err := newRuleStorage(ordinaryFilters)
 	if err != nil {
 		return err
 	}
 
 	rulesStorageAllow, err := newRuleStorage(allowFilters)
 	if err != nil {
-		return err
+		return errors.WithDeferred(err, rulesStorage.Close())
+	}
+
+	var rulesStorageParental *filterlist.RuleStorage
+	var filteringEngineParental *urlfilter.DNSEngine
+	if len(parentalFilters) != 0 {
+		rulesStorageParental, err = newRuleStorage(parentalFilters)
+		if err != nil {
+			return errors.WithDeferred(errors.WithDeferred(err, rulesStorage.Close()), rulesStorageAllow.Close())
+		}
+
+		filteringEngineParental = urlfilter.NewDNSEngine(rulesStorageParental)
 	}
 
 	filteringEngine := urlfilter.NewDNSEngine(rulesStorage)
@@ -890,6 +923,8 @@ func (d *DNSFilter) initFiltering(ctx context.Context, allowFilters, blockFilter
 		d.filteringEngine = filteringEngine
 		d.rulesStorageAllow = rulesStorageAllow
 		d.filteringEngineAllow = filteringEngineAllow
+		d.rulesStorageParental = rulesStorageParental
+		d.filteringEngineParental = filteringEngineParental
 	}()
 
 	// Make sure that the OS reclaims memory as soon as possible.
@@ -1010,7 +1045,7 @@ func (d *DNSFilter) matchHost(
 	rrtype uint16,
 	setts *Settings,
 ) (res Result, err error) {
-	if !setts.FilteringEnabled {
+	if !setts.FilteringEnabled && !setts.ParentalEnabled {
 		return Result{}, nil
 	}
 
@@ -1032,6 +1067,10 @@ func (d *DNSFilter) matchHost(
 	// TODO(e.burkov):  Inspect if the above is true.
 	defer d.engineLock.RUnlock()
 
+	if !setts.FilteringEnabled {
+		return d.matchParentalRequest(ufReq, rrtype, setts), nil
+	}
+
 	if setts.ProtectionEnabled && d.filteringEngineAllow != nil {
 		dnsres, ok := d.filteringEngineAllow.MatchRequest(ufReq)
 		if ok {
@@ -1040,7 +1079,7 @@ func (d *DNSFilter) matchHost(
 	}
 
 	if d.filteringEngine == nil {
-		return Result{}, nil
+		return d.matchParentalRequest(ufReq, rrtype, setts), nil
 	}
 
 	dnsres, matchedEngine := d.filteringEngine.MatchRequest(ufReq)
@@ -1050,7 +1089,7 @@ func (d *DNSFilter) matchHost(
 	if dnsRWRes.Reason != NotFilteredNotFound {
 		return dnsRWRes, nil
 	} else if !matchedEngine {
-		return Result{}, nil
+		return d.matchParentalRequest(ufReq, rrtype, setts), nil
 	}
 
 	if !setts.ProtectionEnabled {
@@ -1059,6 +1098,13 @@ func (d *DNSFilter) matchHost(
 	}
 
 	res = d.matchHostProcessDNSResult(rrtype, dnsres)
+	if res.Reason != NotFilteredAllowList {
+		parentalRes := d.matchParentalRequest(ufReq, rrtype, setts)
+		if parentalRes.IsFiltered {
+			res = parentalRes
+		}
+	}
+
 	for _, r := range res.Rules {
 		d.logger.DebugContext(
 			ctx,
@@ -1070,6 +1116,43 @@ func (d *DNSFilter) matchHost(
 	}
 
 	return res, nil
+}
+
+// matchParentalRequest checks local parental-only lists.  The caller must hold
+// engineLock for reading.  Exceptions in these lists suppress only their own
+// blocking rules; they do not exempt a host from other protection mechanisms.
+func (d *DNSFilter) matchParentalRequest(
+	req *urlfilter.DNSRequest,
+	qtype uint16,
+	setts *Settings,
+) (res Result) {
+	if !setts.ProtectionEnabled || !setts.ParentalEnabled || d.filteringEngineParental == nil {
+		return Result{}
+	}
+
+	dnsres, matched := d.filteringEngineParental.MatchRequest(req)
+	if !matched {
+		return Result{}
+	}
+
+	// Parental subscriptions are blocking lists, not DNS rewrite sources.
+	if d.processDNSResultRewrites(dnsres, req.Hostname).Reason != NotFilteredNotFound {
+		return Result{}
+	}
+
+	res = d.matchHostProcessDNSResult(qtype, dnsres)
+	if !res.IsFiltered {
+		return Result{}
+	}
+
+	res.Reason = FilteredParental
+	// The parental response uses the configured parental blocking behavior,
+	// not the addresses supplied by hosts-format lists.
+	for _, r := range res.Rules {
+		r.IP = netip.Addr{}
+	}
+
+	return res
 }
 
 // makeResult returns a properly constructed Result.

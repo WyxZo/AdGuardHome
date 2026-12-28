@@ -1591,6 +1591,10 @@
       - 'rules_count'
       - 'url'
       'properties':
+        'parental':
+          'type': 'boolean'
+          'description': >
+            Whether this subscription is enabled only for clients with parental control.
         'enabled':
           'type': 'boolean'
         'id':
@@ -1658,6 +1662,10 @@
       - 'name'
       - 'url'
       'properties':
+        'parental':
+          'type': 'boolean'
+          'description': >
+            Set parental-only filtering; omission preserves the current value.
         'enabled':
           'type': 'boolean'
         'name':
@@ -2081,6 +2089,10 @@
       'type': 'object'
       'description': '/add_url request data'
       'properties':
+        'parental':
+          'type': 'boolean'
+          'description': >
+            Enable this subscription only for clients with parental control; not valid for allowlists.
         'name':
           'type': 'string'
         'url':

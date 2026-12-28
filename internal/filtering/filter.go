@@ -160,6 +160,7 @@ func (d *DNSFilter) filterSetProperties(
 	listURL string,
 	newList FilterYAML,
 	isAllowlist bool,
+	parental *bool,
 ) (shouldRestart bool, err error) {
 	d.conf.filtersMu.Lock()
 	defer d.conf.filtersMu.Unlock()
@@ -175,6 +176,10 @@ func (d *DNSFilter) filterSetProperties(
 	}
 
 	flt := &filters[i]
+	if isAllowlist && parental != nil && *parental {
+		return false, errors.Error("allowlist cannot be parental-only")
+	}
+
 	d.logger.DebugContext(
 		context.TODO(),
 		"updating filter",
@@ -184,15 +189,16 @@ func (d *DNSFilter) filterSetProperties(
 		"filter_url", flt.URL,
 	)
 
-	defer func(oldURL, oldName string, oldEnabled bool, oldUpdated time.Time, oldRulesCount int) {
+	defer func(oldURL, oldName string, oldEnabled, oldParental bool, oldUpdated time.Time, oldRulesCount int) {
 		if err != nil {
 			flt.URL = oldURL
 			flt.Name = oldName
 			flt.Enabled = oldEnabled
+			flt.Parental = oldParental
 			flt.LastUpdated = oldUpdated
 			flt.RulesCount = oldRulesCount
 		}
-	}(flt.URL, flt.Name, flt.Enabled, flt.LastUpdated, flt.RulesCount)
+	}(flt.URL, flt.Name, flt.Enabled, flt.Parental, flt.LastUpdated, flt.RulesCount)
 
 	flt.Name = newList.Name
 
@@ -213,6 +219,11 @@ func (d *DNSFilter) filterSetProperties(
 		shouldRestart = true
 	}
 
+	categoryChanged := parental != nil && flt.Parental != *parental
+	if categoryChanged {
+		flt.Parental = *parental
+	}
+
 	if !flt.Enabled {
 		// TODO(e.burkov):  The validation of the contents of the new URL is
 		// currently skipped if the rule list is disabled.  This makes it
@@ -221,14 +232,16 @@ func (d *DNSFilter) filterSetProperties(
 		// to be stricter.
 		flt.unload()
 
-		return shouldRestart, err
+		return shouldRestart || categoryChanged, err
 	}
 
 	if !shouldRestart {
-		return false, nil
+		return categoryChanged, nil
 	}
 
-	return d.update(flt)
+	updated, err := d.update(flt)
+
+	return updated || categoryChanged, err
 }
 
 // filterExists returns true if a filter with the same url exists in d.  It's
@@ -370,7 +383,7 @@ func (d *DNSFilter) listsToUpdate(filters *[]FilterYAML, force bool) (toUpd []Fi
 		}
 
 		toUpd = append(toUpd, FilterYAML{
-			ID:       flt.ID,
+			Filter:   Filter{ID: flt.ID, Parental: flt.Parental},
 			URL:      flt.URL,
 			Name:     flt.Name,
 			checksum: flt.checksum,
@@ -757,6 +770,7 @@ func (d *DNSFilter) enableFiltersLocked(ctx context.Context, async bool) {
 		filters = append(filters, Filter{
 			ID:       filter.ID,
 			FilePath: filter.Path(d.conf.DataDir),
+			Parental: filter.Parental,
 		})
 	}
 
