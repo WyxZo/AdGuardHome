@@ -54,6 +54,7 @@
   "blocklist_add_manual": "Legg til manuelt",
   "blocklist_contents": "Innhold (.%value%)",
   "blocklist_edit": "Rediger blokkeringsliste",
+  "blocklist_parental_only": "Kun når foreldrekontroll er aktivert for klienten",
   "blocklist_homepage": "Hjemmeside",
   "blocklist_placeholder_example": "Min blokkeringsliste",
   "blocklist_remove": "Fjern blokkeringsliste?",

@@ -210,6 +210,7 @@ export const normalizeFilters = (filters: FilterStatus['filters']) =>
                   last_updated,
                   name = 'Default name',
                   rules_count = 0,
+                  parental,
               } = filter;
 
               return {
@@ -219,6 +220,7 @@ export const normalizeFilters = (filters: FilterStatus['filters']) =>
                   lastUpdated: last_updated,
                   name,
                   rulesCount: rules_count,
+                  ...(parental ? { parental } : {}),
               };
           })
         : [];
@@ -1050,6 +1052,7 @@ export const getSpecialFilterName = (filterId: number): string => {
 };
 
 export type Filter = {
+    parental?: boolean;
     enabled: boolean;
     id: number;
     lastUpdated: string;

@@ -8,6 +8,7 @@ import { ModalWrapper } from 'panel/common/ui/ModalWrapper';
 import { closeModal } from 'panel/stores/modals';
 import theme from 'panel/lib/theme';
 import { Button } from 'panel/common/ui/Button';
+import { Checkbox } from 'panel/common/controls/Checkbox';
 import {
     addFilter,
     addFiltersBatch,
@@ -28,6 +29,7 @@ type FormValues = {
     name: string;
     url: string;
     enabled?: boolean;
+    parental?: boolean;
 };
 
 type ConfigureBlocklistModalIdType = 'ADD_BLOCKLIST' | 'EDIT_BLOCKLIST';
@@ -95,6 +97,7 @@ export const ConfigureBlocklistModal = (props: Props) => {
 
     const [name, setName] = createSignal('');
     const [url, setUrl] = createSignal('');
+    const [parental, setParental] = createSignal(false);
     const [nameError, setNameError] = createSignal<string | undefined>();
     const [urlError, setUrlError] = createSignal<string | undefined>();
 
@@ -109,6 +112,7 @@ export const ConfigureBlocklistModal = (props: Props) => {
     createEffect(() => {
         setName(props.filterToEdit?.name ?? '');
         setUrl(props.filterToEdit?.url ?? '');
+        setParental(props.filterToEdit?.parental ?? false);
         setNameError(undefined);
         setUrlError(undefined);
     });
@@ -144,6 +148,7 @@ export const ConfigureBlocklistModal = (props: Props) => {
     const resetForm = () => {
         setName('');
         setUrl('');
+        setParental(false);
         setNameError(undefined);
         setUrlError(undefined);
     };
@@ -164,6 +169,9 @@ export const ConfigureBlocklistModal = (props: Props) => {
                     name: name(),
                     url: url(),
                     enabled: filterToEdit.enabled ?? true,
+                    ...(parental() !== (filterToEdit.parental ?? false)
+                        ? { parental: parental() }
+                        : {}),
                 },
                 false,
             );
@@ -178,7 +186,7 @@ export const ConfigureBlocklistModal = (props: Props) => {
                 return;
             }
 
-            await addFilter(url(), name(), false);
+            await addFilter(url(), name(), false, parental());
 
             resetForm();
             closeModal();
@@ -236,17 +244,30 @@ export const ConfigureBlocklistModal = (props: Props) => {
     };
 
     const manualForm = () => (
-        <ManualFilterForm
-            class={s.formGroup}
-            name={name()}
-            url={url()}
-            nameError={nameError()}
-            urlError={urlError()}
-            onNameChange={handleNameChange}
-            onUrlChange={handleUrlChange}
-            onNameBlur={validateNameField}
-            onUrlBlur={validateUrlField}
-        />
+        <>
+            <ManualFilterForm
+                class={s.formGroup}
+                name={name()}
+                url={url()}
+                nameError={nameError()}
+                urlError={urlError()}
+                onNameChange={handleNameChange}
+                onUrlChange={handleUrlChange}
+                onNameBlur={validateNameField}
+                onUrlBlur={validateUrlField}
+            />
+            <Checkbox
+                class={s.formGroup}
+                id={`${props.modalId}_parental_only`}
+                checked={parental()}
+                onChange={(e) => setParental(e.currentTarget.checked)}
+                disabled={
+                    filteringState.processingAddFilter || filteringState.processingConfigFilter
+                }
+            >
+                {intl.getMessage('blocklist_parental_only')}
+            </Checkbox>
+        </>
     );
 
     return (

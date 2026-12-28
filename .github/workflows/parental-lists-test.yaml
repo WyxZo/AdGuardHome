@@ -19,3 +19,21 @@ jobs:
         run: go test -count=1 -v ./internal/filtering -run 'TestDNSFilter_ParentalLists|TestParentalControl'
       - name: Filtering and DNS forwarding regression tests
         run: go test -count=1 ./internal/filtering/... ./internal/dnsforward
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: client_v2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Filter list UI tests
+        run: npm test -- src/__tests__/components/FilterLists src/__tests__/filtering-store.test.ts src/__tests__/helpers/helpers-stats.spec.ts
+      - run: npm run build-prod

@@ -26,6 +26,7 @@ export const Blocklists = () => {
         url: string;
         name: string;
         enabled?: boolean;
+        parental?: boolean;
     }>({
         url: '',
         name: '',
@@ -52,7 +53,8 @@ export const Blocklists = () => {
     };
 
     const openEditBlocklistModal = (url: string, name: string, enabled: boolean) => {
-        setCurrentFilter({ url, name, enabled });
+        const parental = filteringState.filters.find((filter) => filter.url === url)?.parental;
+        setCurrentFilter({ url, name, enabled, parental });
         openModal(MODAL_TYPE.EDIT_BLOCKLIST);
     };
 

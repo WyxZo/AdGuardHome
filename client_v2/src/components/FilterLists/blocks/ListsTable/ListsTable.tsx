@@ -1,4 +1,4 @@
-import { createSignal, createMemo } from 'solid-js';
+import { createSignal, createMemo, Show } from 'solid-js';
 
 import type { Filter } from 'panel/helpers/helpers';
 import { formatShortDateTime } from 'panel/helpers/helpers';
@@ -95,7 +95,12 @@ export const ListsTable = (props: Props) => {
                 return (
                     <div class={theme.table.cell}>
                         <div class={cn(theme.table.cellValueText, s.domainCellValue)}>
-                            <span class={theme.common.twoRowsOverflow}>{value}</span>
+                            <span class={theme.common.twoRowsOverflow}>
+                                {value}
+                                <Show when={row.parental}>
+                                    {` (${intl.getMessage('parental_control')})`}
+                                </Show>
+                            </span>
                             <Switch
                                 id={id}
                                 checked={enabled}

@@ -51,6 +51,7 @@
   "blocklist_add_manual": "Add manually",
   "blocklist_contents": "Contents (.%value%)",
   "blocklist_edit": "Edit blocklist",
+  "blocklist_parental_only": "Only when parental control is enabled for the client",
   "blocklist_homepage": "Homepage",
   "blocklist_placeholder_example": "My blocklist",
   "blocklist_remove": "Remove blocklist?",

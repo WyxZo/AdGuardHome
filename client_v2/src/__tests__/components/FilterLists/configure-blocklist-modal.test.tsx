@@ -59,7 +59,7 @@ const openAddBlocklistManualTab = () => {
 };
 
 const openEditBlocklistModal = (
-    filterToEdit: { name: string; url: string; enabled?: boolean } = blocklist,
+    filterToEdit: { name: string; url: string; enabled?: boolean; parental?: boolean } = blocklist,
 ) => {
     openModal(MODAL_TYPE.EDIT_BLOCKLIST);
     render(() => (
@@ -108,6 +108,44 @@ describe('ConfigureBlocklistModal', () => {
             expect(mocks.apiAddURL).toHaveBeenCalledWith({
                 name: blocklist.name,
                 url: blocklist.url,
+                whitelist: false,
+            }),
+        );
+    });
+
+    it('adds a manual list with parental-only filtering', async () => {
+        openAddBlocklistManualTab();
+        typeInto(copyInDom('name_label'), blocklist.name);
+        typeInto(copyInDom('blocklist_url_file_path'), blocklist.url);
+        fireEvent.click(screen.getByRole('checkbox', { name: copyInDom('blocklist_parental_only') }));
+        fireEvent.click(screen.getByRole('button', { name: copyInDom('add') }));
+
+        await vi.waitFor(() =>
+            expect(mocks.apiAddURL).toHaveBeenCalledWith({
+                name: blocklist.name,
+                url: blocklist.url,
+                whitelist: false,
+                parental: true,
+            }),
+        );
+    });
+
+    it('can remove the parental-only category from an existing list', async () => {
+        openEditBlocklistModal({ ...blocklist, parental: true });
+        const checkbox = screen.getByRole('checkbox', { name: copyInDom('blocklist_parental_only') });
+        expect(checkbox).toBeChecked();
+        fireEvent.click(checkbox);
+        fireEvent.click(screen.getByRole('button', { name: copyInDom('save') }));
+
+        await vi.waitFor(() =>
+            expect(mocks.apiSetURL).toHaveBeenCalledWith({
+                url: blocklist.url,
+                data: {
+                    name: blocklist.name,
+                    url: blocklist.url,
+                    enabled: true,
+                    parental: false,
+                },
                 whitelist: false,
             }),
         );
