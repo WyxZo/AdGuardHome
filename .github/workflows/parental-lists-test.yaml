@@ -1,0 +1,21 @@
+name: Parental filter list checks
+'on':
+  push:
+    branches: ['feature/parental-filter-lists']
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Targeted parental list tests
+        run: go test -count=1 -v ./internal/filtering -run 'TestDNSFilter_ParentalLists|TestParentalControl'
+      - name: Filtering and DNS forwarding regression tests
+        run: go test -count=1 ./internal/filtering/... ./internal/dnsforward
