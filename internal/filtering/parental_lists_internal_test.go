@@ -2,6 +2,9 @@ package filtering
 
 import (
 	"context"
+	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/miekg/dns"
@@ -83,4 +86,74 @@ func TestDNSFilter_ParentalLists(t *testing.T) {
 	res, err = d.CheckHost("builtin-adult.test", dns.TypeA, setts)
 	require.NoError(t, err)
 	assert.Equal(t, FilteredParental, res.Reason)
+}
+
+// TestDNSFilter_ParentalListConfig verifies that moving a configured list into
+// and out of the parental category rebuilds the active engines and that older
+// API requests which omit the flag preserve the selected category.
+func TestDNSFilter_ParentalListConfig(t *testing.T) {
+	const listURL = "https://example.test/filter.txt"
+	const host = "adult.test"
+
+	dir := t.TempDir()
+	flt := FilterYAML{
+		Enabled: true,
+		URL:     listURL,
+		Name:    "Adult domains",
+		Filter:  Filter{ID: 42},
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, filterDir), 0o750))
+	require.NoError(t, os.WriteFile(flt.Path(dir), []byte("||adult.test^\n"), 0o600))
+
+	d, _ := newForTest(t, &Config{
+		DataDir:                dir,
+		FilteringEnabled:       true,
+		Filters:                []FilterYAML{flt},
+		HTTPClient:             &http.Client{},
+		MaxHTTPSize:            testFilterSize,
+		ParentalControlChecker: newChecker("builtin-adult.test"),
+	}, nil)
+	t.Cleanup(d.Close)
+
+	d.EnableFilters(false)
+	setts := &Settings{ProtectionEnabled: true, FilteringEnabled: true}
+	check := func(want Reason) {
+		t.Helper()
+		res, err := d.CheckHost(host, dns.TypeA, setts)
+		require.NoError(t, err)
+		assert.Equal(t, want, res.Reason)
+	}
+
+	check(FilteredBlockList)
+
+	parental := true
+	restart, err := d.filterSetProperties(listURL, flt, false, &parental)
+	require.NoError(t, err)
+	require.True(t, restart)
+	d.EnableFilters(false)
+	check(NotFilteredNotFound)
+	setts.ParentalEnabled = true
+	check(FilteredParental)
+
+	// The persisted configuration and status API both expose the category.
+	var filters, whitelist []FilterYAML
+	var userRules []string
+	d.writeFilterConfigs(&filters, &whitelist, &userRules)
+	require.Len(t, filters, 1)
+	assert.True(t, filters[0].Parental)
+	assert.True(t, filterToJSON(filters[0]).Parental)
+
+	// Older clients updating only the name or URL do not clear the flag.
+	flt.Name = "Renamed domains"
+	restart, err = d.filterSetProperties(listURL, flt, false, nil)
+	require.NoError(t, err)
+	assert.False(t, restart)
+	check(FilteredParental)
+
+	parental = false
+	restart, err = d.filterSetProperties(listURL, flt, false, &parental)
+	require.NoError(t, err)
+	require.True(t, restart)
+	d.EnableFilters(false)
+	check(FilteredBlockList)
 }
