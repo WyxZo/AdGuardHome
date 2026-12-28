@@ -90,13 +90,14 @@ jobs:
               page.get_by_role('button', name='Add manually', exact=True).click()
               page.get_by_label('Name', exact=True).fill('HaGeZi NSFW')
               page.get_by_label('URL or file path').fill('https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/nsfw.txt')
-              checkbox = page.get_by_role('checkbox', name='Only when parental control is enabled for the client')
+              checkbox = page.locator('input[id$="_parental_only"]')
               page.get_by_text('Only when parental control is enabled for the client', exact=True).click()
-              expect(checkbox).to_be_checked()
               page.screenshot(path='screenshots/AdGuard-Parental-List.png', animations='disabled', full_page=True)
+              expect(checkbox).to_be_checked()
               browser.close()
           PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: AdGuard-parental-GUI
           path: screenshots/*.png
