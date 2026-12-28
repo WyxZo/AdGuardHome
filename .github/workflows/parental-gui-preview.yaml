@@ -1,0 +1,104 @@
+name: Parental GUI screenshots
+'on':
+  push:
+    branches: ['preview/parental-gui']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AdGuardHome-parental-test-linux-amd64
+          run-id: '52410211188'
+          github-token: ${{ github.token }}
+          path: binary
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install local browser test dependencies
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Run actual AdGuard Home and capture interface
+        shell: bash
+        run: |
+          mkdir -p preview/data/filters demo screenshots
+          tar -xzf binary/AdGuardHome-parental-test-linux-amd64.tar.gz
+          sha256sum -c SHA256SUMS
+          chmod +x AdGuardHome
+          printf '%s\n' '||adult.example^' > demo/nsfw-demo.txt
+          printf '%s\n' '||ads.example^' > demo/ads-demo.txt
+          cp demo/nsfw-demo.txt preview/data/filters/1001.txt
+          cp demo/ads-demo.txt preview/data/filters/1002.txt
+          python -m http.server 39124 --bind 127.0.0.1 --directory demo > source.log 2>&1 &
+          source_pid=$!
+          cat > preview/AdGuardHome.yaml <<'EOF'
+          schema_version: 35
+          http:
+            address: 127.0.0.1:39123
+          users: []
+          language: en
+          theme: light
+          dns:
+            bind_hosts: [127.0.0.1]
+            port: 39153
+            upstream_dns: ['127.0.0.1:39154']
+            bootstrap_dns: ['127.0.0.1:39154']
+            use_private_ptr_resolvers: false
+            serve_plain_dns: true
+          filters:
+            - enabled: true
+              id: 1001
+              name: NSFW demo filter
+              url: http://127.0.0.1:39124/nsfw-demo.txt
+              parental: true
+            - enabled: true
+              id: 1002
+              name: Advertising demo filter
+              url: http://127.0.0.1:39124/ads-demo.txt
+          whitelist_filters: []
+          filtering:
+            filtering_enabled: true
+            parental_enabled: true
+            protection_enabled: true
+            filters_update_interval: 0
+            parental_block_host: 0.0.0.0
+          EOF
+          chmod 600 preview/AdGuardHome.yaml
+          ./AdGuardHome -c "$PWD/preview/AdGuardHome.yaml" -w "$PWD/preview" --web-addr 127.0.0.1:39123 --no-check-update > adguard.log 2>&1 &
+          agh_pid=$!
+          trap 'kill "$source_pid" "$agh_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --noproxy '*' -sf http://127.0.0.1:39123/control/status >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --noproxy '*' -fsS http://127.0.0.1:39123/control/filtering/status
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright, expect
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              page = browser.new_page(viewport={'width': 1440, 'height': 880}, device_scale_factor=1, color_scheme='light')
+              page.on('pageerror', lambda error: print('Page error:', error))
+              page.goto('http://127.0.0.1:39123/#/blocklists', wait_until='domcontentloaded')
+              page.get_by_text('NSFW demo filter', exact=False).first.wait_for(timeout=30000)
+              page.screenshot(path='screenshots/AdGuard-Blocklists.png', animations='disabled', full_page=True)
+              page.get_by_role('button', name='Add blocklist', exact=True).click()
+              page.get_by_role('button', name='Add manually', exact=True).click()
+              page.get_by_label('Name', exact=True).fill('HaGeZi NSFW')
+              page.get_by_label('URL or file path').fill('https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/nsfw.txt')
+              checkbox = page.get_by_role('checkbox', name='Only when parental control is enabled for the client')
+              page.get_by_text('Only when parental control is enabled for the client', exact=True).click()
+              expect(checkbox).to_be_checked()
+              page.screenshot(path='screenshots/AdGuard-Parental-List.png', animations='disabled', full_page=True)
+              browser.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AdGuard-parental-GUI
+          path: screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14
