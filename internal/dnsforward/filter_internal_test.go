@@ -192,3 +192,89 @@ func newSVCBHintsAnswer(target string, hints []dns.SVCBKeyValue) (rrs []dns.RR) 
 		Value:  hints,
 	}}
 }
+
+// TestServer_filterDNSResponse_parentalList ensures a CNAME pointing to a
+// parental-only domain is blocked even when ordinary DNS filtering is disabled.
+func TestServer_filterDNSResponse_parentalList(t *testing.T) {
+	const target = "adult.test."
+	f, err := filtering.New(&filtering.Config{
+		Logger:            testLogger,
+		ParentalBlockHost: "0.0.0.0",
+	}, []filtering.Filter{{
+		ID:       42,
+		Data:     []byte("||adult.test^"),
+		Parental: true,
+	}})
+	require.NoError(t, err)
+	t.Cleanup(f.Close)
+
+	s, err := NewServer(DNSCreateParams{
+		DHCPServer:  &testDHCP{},
+		DNSFilter:   f,
+		PrivateNets: netutil.SubnetSetFunc(netutil.IsLocallyServed),
+		Logger:      testLogger,
+		TLSManager:  testTLSManager,
+	})
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name      string
+		filtering bool
+		parental  bool
+		wantBlock bool
+	}{
+		{"parental_only", false, true, true},
+		{"both_enabled", true, true, true},
+		{"ordinary_only", true, false, false},
+		{"both_disabled", false, false, false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := createTestMessageWithType(aghtest.ReqFQDN, dns.TypeA)
+			resp := newResp(dns.RcodeSuccess, req, []dns.RR{&dns.CNAME{
+				Hdr: dns.RR_Header{
+					Name:   aghtest.ReqFQDN,
+					Rrtype: dns.TypeCNAME,
+					Class:  dns.ClassINET,
+				},
+				Target: target,
+			}})
+			pctx := &proxy.DNSContext{
+				Proto: proxy.ProtoUDP,
+				Req:   req,
+				Res:   resp,
+				Addr:  testClientAddrPort,
+			}
+			dctx := &dnsContext{
+				proxyCtx: pctx,
+				setts: &filtering.Settings{
+					ProtectionEnabled: true,
+					FilteringEnabled:  tc.filtering,
+					ParentalEnabled:   tc.parental,
+				},
+			}
+
+			ctx := testutil.ContextWithTimeout(t, testTimeout)
+			require.NoError(t, s.filterDNSResponse(ctx, testLogger, dctx))
+
+			if !tc.wantBlock {
+				assert.Nil(t, dctx.result)
+				assert.Same(t, resp, pctx.Res)
+
+				return
+			}
+
+			require.NotNil(t, dctx.result)
+			assert.Equal(t, filtering.FilteredParental, dctx.result.Reason)
+			assert.True(t, dctx.result.IsFiltered)
+			require.NotEmpty(t, dctx.result.Rules)
+			assert.EqualValues(t, 42, dctx.result.Rules[0].FilterListID)
+			assert.Same(t, resp, dctx.origResp)
+			require.Len(t, pctx.Res.Answer, 1)
+			answer, ok := pctx.Res.Answer[0].(*dns.A)
+			require.True(t, ok)
+			assert.Equal(t, "0.0.0.0", answer.A.String())
+		})
+	}
+}
